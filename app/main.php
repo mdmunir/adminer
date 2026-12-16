@@ -1,10 +1,13 @@
 <?php
 
 use function Adminer\set_password;
+use function Adminer\add_driver;
 
 function adminer_object()
 {
-
+    require_once(__DIR__ . '/pg_remote_db.php');
+    add_driver("pg_remote_db", "RemoteDb (REST API)");
+    require_once(__DIR__ . '/pg_remote_db.php');
     class AdminerSoftware extends Adminer\Adminer
     {
         public function __construct()
