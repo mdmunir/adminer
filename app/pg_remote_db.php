@@ -2,7 +2,7 @@
 
 namespace Adminer;
 
-add_driver("pg_remote_db", "RemoteDb (REST API)");
+add_driver("pg_remote_db", "RemoteDb");
 
 if (isset($_GET["pg_remote_db"])) {
     define("Adminer\DRIVER", "pg_remote_db");
@@ -14,6 +14,7 @@ if (isset($_GET["pg_remote_db"])) {
         private string $apiUrl = "";
         private string $apiToken = "";
         private string $currentDb = "";
+        private string $currentSchema = "";
         private string $username = "";
 
         function attach(array $server, $username, $password): string {
@@ -53,7 +54,7 @@ if (isset($_GET["pg_remote_db"])) {
                 return $this->error;
             }
 
-            $versionRow = (string)($res['rows'][0]['version'] ?? '');
+            $versionRow = (string)($res['rows'][0][0] ?? $res['rows'][0]['version'] ?? '');
             $rawVersion = (string)($res['server_info'] ?? $versionRow);
             $this->flavor = (preg_match('~CockroachDB~', $versionRow) ? 'cockroach' : '');
             $this->server_info = preg_replace('~^\D*([\d.]+[-\w]*).*~', '\1', $rawVersion) ?: 'PostgreSQL via API';
@@ -69,8 +70,16 @@ if (isset($_GET["pg_remote_db"])) {
         }
 
         function select_db($database): bool {
-            $this->currentDb = (string)$database;
+            $database = (string)$database;
+            if ($this->currentDb !== $database) {
+                $this->currentSchema = "";
+            }
+            $this->currentDb = $database;
             return true;
+        }
+
+        function select_schema(string $schema): void {
+            $this->currentSchema = $schema;
         }
 
         function query($query, $unbuffered = false): Result|bool {
@@ -131,6 +140,7 @@ if (isset($_GET["pg_remote_db"])) {
             $payload = json_encode([
                 'query' => $sql,
                 'database' => $this->currentDb,
+                'schema' => $this->currentSchema,
                 'username' => $this->username,
                 'password' => $this->apiToken,
             ], JSON_INVALID_UTF8_SUBSTITUTE);
@@ -190,7 +200,7 @@ if (isset($_GET["pg_remote_db"])) {
             $this->num_rows = count($rows);
         }
 
-        function fetch_assoc(): array|false {
+        function fetch_row(): array|false {
             $row = $this->rows[$this->rowOffset++] ?? false;
             if (!is_array($row)) {
                 return false;
@@ -198,9 +208,16 @@ if (isset($_GET["pg_remote_db"])) {
             return array_map([$this, 'normalize'], $row);
         }
 
-        function fetch_row(): array|false {
-            $row = $this->fetch_assoc();
-            return $row !== false ? array_values($row) : false;
+        function fetch_assoc(): array|false {
+            $row = $this->fetch_row();
+            if($row !== false){
+                $result = [];
+                foreach($this->fields as $i => $field){
+                    $result[$field['name']] = $row[$i] ?? null;
+                }
+                return $result;
+            }
+            return false;
         }
 
         private function normalize(mixed $value): mixed {
@@ -1158,7 +1175,11 @@ FROM pg_range WHERE rngtypid = $oid"));
 
     function set_schema(string $schema, ?Db $connection2 = null): bool {
         $_GET["ns"] = $schema;
-        $return = get_val("SELECT set_config('search_path', " . q(idf_escape($schema)) . ", false) FROM pg_namespace WHERE nspname = " . q($schema), 0, $connection2);
+        $conn = connection($connection2);
+        $return = get_val("SELECT set_config('search_path', " . q(idf_escape($schema)) . ", false) FROM pg_namespace WHERE nspname = " . q($schema), 0, $conn);
+        if ($return !== false && $return !== null) {
+            $conn->select_schema($schema);
+        }
         driver()->setUserTypes(types(true));
         return (bool)$return;
     }
